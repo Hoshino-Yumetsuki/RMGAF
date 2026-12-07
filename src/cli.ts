@@ -5,6 +5,7 @@ import { performance } from "node:perf_hooks"
 import manifest from "../package.json" with { type: "json" }
 import { applyChanges, inspectGame, isBlocked } from "./core.js"
 import { decodeTrustedGame } from "./runtime.js"
+import { decodeTimeoutSeconds } from "./vm-protocol.js"
 
 const { version } = manifest
 
@@ -23,13 +24,14 @@ async function main(): Promise<number> {
       verbose: { type: "boolean", short: "v" },
       "no-color": { type: "boolean" },
       trust: { type: "boolean" },
+      timeout: { type: "string" },
       help: { type: "boolean", short: "h" },
       version: { type: "boolean" }
     }
   })
   if (values.help) {
     process.stdout.write(
-      `rmgaf ${version} — RPG Maker MV/MZ resource filename alignment\n\nUsage: rmgaf <directory> [options]\n\n  <directory>        Directory containing index.html (MV usually: www)\n  --check            Report without renaming game files\n  --trust  Execute trusted data-loader closures in a child MoeJS WASM runtime\n  -v, --verbose      Show every issue and its source\n  --no-color         Disable colors and animation (also respects NO_COLOR)\n  --version          Print version\n  -h, --help         Print help\n\nDefault: JSON-first static scan; no game code is executed.\nVM decoding is opt-in even with --check. It does not run the entire game.\nExit codes: 0 clean/repaired, 1 unresolved issues, 2 usage/I/O error, 130 interrupted.\nClose the game and back it up before repair.\n`
+      `rmgaf ${version} — RPG Maker MV/MZ resource filename alignment\n\nUsage: rmgaf <directory> [options]\n\n  <directory>        Directory containing index.html (MV usually: www)\n  --check            Report without renaming game files\n  --trust            Execute trusted game data loaders\n  --timeout <secs>   Per-database VM request timeout (1–3600 whole seconds; requires --trust)\n  -v, --verbose      Show every issue and its source\n  --no-color         Disable colors and animation (also respects NO_COLOR)\n  --version          Print version\n  -h, --help         Print help\n\nDefault: JSON-first static scan; no game code is executed.\nVM decoding is opt-in even with --check. It does not run the entire game.\nRepair skips blocked paths and applies independent renames.\nExit codes: 0 clean/repaired, 1 unresolved issues, 2 usage/I/O error, 130 interrupted.\nClose the game and back it up before repair.\n`
     )
     return 0
   }
@@ -39,6 +41,14 @@ async function main(): Promise<number> {
   }
   if (positionals.length !== 1)
     throw new Error("Expected one directory containing index.html. See rmgaf --help.")
+  let timeoutSeconds: number | undefined
+  if (values.timeout !== undefined) {
+    if (!values.trust) throw new Error("--timeout requires --trust")
+    const timeout = decodeTimeoutSeconds.safeParse(Number(values.timeout))
+    if (!timeout.success)
+      throw new Error("--timeout must be a whole number of seconds from 1 to 3600")
+    timeoutSeconds = timeout.data
+  }
   const plain =
     values["no-color"] ||
     "NO_COLOR" in process.env ||
@@ -74,7 +84,9 @@ async function main(): Promise<number> {
   try {
     const report = await inspectGame(directory, {
       progress,
-      ...(values["trust"] ? { decode: decodeTrustedGame } : {})
+      decode: values.trust
+        ? (root, files) => decodeTrustedGame(root, files, timeoutSeconds)
+        : undefined
     })
     if (active) {
       process.stdout.write("\r\x1b[2K")
@@ -118,13 +130,13 @@ async function main(): Promise<number> {
     for (const warning of report.warnings)
       process.stdout.write(paint("yellow", "  warning  " + visible(warning)) + "\n")
     const blocked = isBlocked(report)
-    const fixed = !values.check && !blocked ? applyChanges(report) : 0
+    const fixed = values.check ? 0 : applyChanges(report)
     const elapsed = ((performance.now() - started) / 1000).toFixed(2)
     if (blocked) {
       process.stdout.write(
         paint(
           ["bold", "red"],
-          `Blocked · ${report.issues.length} issues · no files renamed [${elapsed}s]`
+          `${values.check ? `Found ${report.changes.length} safe renames` : `Repaired ${fixed} names`} · ${report.issues.length} unresolved issues [${elapsed}s]`
         ) + "\n"
       )
       if (

@@ -279,7 +279,7 @@ export async function inspectGame(
   for (const [name, detail] of failures)
     report.issues.push({ kind: "error", path: name, detail, source: "" })
   const systemPath = index.one("data/System.json")
-  let system: Record<string, unknown> = {}
+  let system: Record<string, unknown> | undefined
   if (!systemPath)
     report.issues.push({
       kind: "error",
@@ -305,7 +305,7 @@ export async function inspectGame(
   ])
   for (const [name, value] of values) {
     report.documents++
-    add(discoverData(value, name, engine, system))
+    add(discoverData(value, name, engine, system ?? {}))
     if (key(name) === "data/mapinfos.json" && Array.isArray(value)) {
       for (const item of value as unknown[]) {
         if (
@@ -382,8 +382,8 @@ export async function inspectGame(
   const physical = (name: string): string => {
     const extension = path.posix.extname(name).toLowerCase()
     const encrypted =
-      (extension === ".png" && system.hasEncryptedImages && !ignores.has(name)) ||
-      ([".ogg", ".m4a"].includes(extension) && system.hasEncryptedAudio)
+      (extension === ".png" && system?.hasEncryptedImages && !ignores.has(name)) ||
+      ([".ogg", ".m4a"].includes(extension) && system?.hasEncryptedAudio)
     if (!encrypted) return name
     if (engine === "MZ") return name + "_"
     return (
@@ -396,6 +396,7 @@ export async function inspectGame(
   progress("Resolving resource paths")
   const demands = new Map<string, Map<string, string>>()
   const seenIssues = new Set<string>()
+  const blockedPaths = new Set<string>()
   const issue = (kind: Issue["kind"], name: string, detail: string, source: string): void => {
     const identity = JSON.stringify([kind, name])
     if (!seenIssues.has(identity)) {
@@ -404,6 +405,7 @@ export async function inspectGame(
     }
   }
   for (const ref of references.values()) {
+    if (ref.encrypted && !system) continue
     const paths = ref.encrypted ? ref.paths.map(physical) : ref.paths
     let matched = false
     for (const wanted of paths) {
@@ -421,6 +423,10 @@ export async function inspectGame(
       let existing = ""
       for (let depth = 0; depth < wantedParts.length; depth++) {
         existing += (depth === 0 ? "" : "/") + actualParts[depth]!
+        if (index.links.has(key(existing))) {
+          blockedPaths.add(key(existing))
+          issue("unsafe", existing, "Resource path collides with a symlink", ref.source)
+        }
         const peers = index.folded.get(key(existing))!
         if (peers.length > 1)
           issue(
@@ -447,7 +453,10 @@ export async function inspectGame(
         let prefix = ""
         for (const part of wanted.split("/")) {
           prefix += (prefix ? "/" : "") + part
-          if (index.links.has(key(prefix))) unsafe = true
+          if (index.links.has(key(prefix))) {
+            blockedPaths.add(key(prefix))
+            unsafe = true
+          }
         }
       }
       issue(
@@ -477,6 +486,29 @@ export async function inspectGame(
       const desired = path.posix.join(path.posix.dirname(actual), name)
       if (desired !== actual) report.changes.push({ old: actual, new: desired, source })
     }
+  }
+  for (const issue of report.issues) {
+    if (issue.kind === "error" || issue.kind === "conflict") blockedPaths.add(key(issue.path))
+  }
+  if (blockedPaths.size) {
+    // Pin ancestors too: renaming a directory would move the blocked entry with it.
+    const pinned = new Set(blockedPaths)
+    for (const name of blockedPaths) {
+      for (
+        let dir = path.posix.dirname(name);
+        dir !== "." && !pinned.has(dir);
+        dir = path.posix.dirname(dir)
+      )
+        pinned.add(dir)
+    }
+    report.changes = report.changes.filter(({ old }) => {
+      const name = key(old)
+      if (pinned.has(name)) return false
+      for (let dir = path.posix.dirname(name); dir !== "."; dir = path.posix.dirname(dir)) {
+        if (blockedPaths.has(dir)) return false
+      }
+      return true
+    })
   }
   report.changes.sort(
     (a, b) =>
@@ -519,8 +551,6 @@ function renameCase(source: string, destination: string): void {
   }
 }
 export function applyChanges(report: Report): number {
-  if (isBlocked(report))
-    throw new Error("Repair blocked by conflicts or unreadable/unsafe sources; no files changed.")
   if (fs.lstatSync(report.root).isSymbolicLink() || fs.realpathSync(report.root) !== report.root)
     throw new Error("Game directory changed since scan")
   for (const change of report.changes) {

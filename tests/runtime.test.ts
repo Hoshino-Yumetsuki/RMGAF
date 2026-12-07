@@ -91,6 +91,35 @@ void test("trusted VM runs real closure and helper with a per-fixture key, prese
   assert.deepEqual((await inspectGame(root, { decode: decodeTrustedGame })).changes, [])
 })
 
+void test("game loader takes precedence over auxiliary compression and falls back per file", async (t) => {
+  const encoded = Buffer.from('[{"characterName":"Auxiliary"}]').toString("base64")
+  const library = `(function(root) {
+    root.LZString = { compressToBase64: btoa };
+    root.LZString.decompressFromBase64 = atob;
+  })(this);`
+  const root = fixture(
+    t,
+    `${library}
+    DataManager.loadDataFile = function(name, src) {
+      if (src === "Actors.json") DataManager.onLoad([{characterName: "Game"}]);
+      else if (src !== "Items.json") throw new Error("unsupported database");
+    };`,
+    encoded
+  )
+  for (const name of ["Stamp", "Items"])
+    fs.writeFileSync(path.join(root, `data/${name}.json`), encoded)
+  fs.writeFileSync(path.join(root, "data/Invalid.json"), encoded + "\n")
+  const targets = ["Actors", "Stamp", "Items", "Invalid"].map((name) => `data/${name}.json`)
+  const result = await decodeTrustedGame(root, targets)
+  assert.deepEqual(result.data.get("data/Actors.json"), [{ characterName: "Game" }])
+  assert.deepEqual(result.data.get("data/Stamp.json"), [{ characterName: "Auxiliary" }])
+  assert.deepEqual(result.data.get("data/Items.json"), [{ characterName: "Auxiliary" }])
+  assert.match(result.errors.get("data/Invalid.json") ?? "", /unsupported database/)
+  fs.writeFileSync(path.join(root, "js/plugins/Decoder.js"), library)
+  const withoutLoader = await decodeTrustedGame(root, ["data/Actors.json"])
+  assert.deepEqual(withoutLoader.data.get("data/Actors.json"), [{ characterName: "Auxiliary" }])
+})
+
 void test("trusted decoding uses engine-requested database spelling before repairing disk casing", async (t) => {
   const { code, encoded } = encryptedLoader()
   const root = fixture(t, code, encoded)
@@ -186,7 +215,7 @@ void test("ambiguous static state and outer arguments cannot silently change dec
     const report = await inspectGame(root, { decode: decodeTrustedGame })
     assert.equal(report.decoded, 0, setup)
     assert.equal(isBlocked(report), true, setup)
-    assert.throws(() => applyChanges(report), /blocked/)
+    assert.equal(applyChanges(report), 0)
     assert.deepEqual(snapshot(root), before)
   }
   for (const code of [
@@ -249,7 +278,7 @@ void test("missing resources do not make the CLI fail", (t) => {
   assert.equal(fs.existsSync(path.join(root, "img/faces/Absent.png")), false)
 })
 
-void test("trusted CLI repair waits for readable HTML then renames actual files", (t) => {
+void test("CLI repairs independent resources even when HTML cannot be read completely", (t) => {
   const { code, encoded } = encryptedLoader()
   const root = fixture(t, code, encoded)
   const entry = path.join(root, "index.html")
@@ -259,19 +288,21 @@ void test("trusted CLI repair waits for readable HTML then renames actual files"
   fs.writeFileSync(entry, html + "<style>.broken {</style>")
   const before = snapshot(root)
   const command = ["--import", "tsx", "src/cli.ts", root, "--trust", "--no-color"]
+  const checked = spawnSync(process.execPath, [...command, "--check"], { encoding: "utf8" })
+  assert.equal(checked.status, 1)
+  assert.match(checked.stdout, /Found 1 safe renames/)
+  assert.deepEqual(snapshot(root), before)
   const blocked = spawnSync(process.execPath, command, { encoding: "utf8" })
   assert.equal(blocked.status, 1, blocked.stdout + blocked.stderr)
+  assert.match(blocked.stdout, /Repaired 1 names.*unresolved issues/)
+  before["img/characters/Hero.png"] = before["img/characters/hero.PNG"]
+  delete before["img/characters/hero.PNG"]
   assert.deepEqual(snapshot(root), before)
 
   fs.writeFileSync(entry, html)
   const expected = snapshot(root)
-  for (const [old, target] of [
-    ["img/characters/hero.PNG", "img/characters/Hero.png"],
-    ["styles/game.CSS", "styles/Game.css"]
-  ]) {
-    expected[target] = expected[old]
-    delete expected[old]
-  }
+  expected["styles/Game.css"] = expected["styles/game.CSS"]
+  delete expected["styles/game.CSS"]
   const repaired = spawnSync(process.execPath, command, { encoding: "utf8" })
   assert.equal(repaired.status, 0, repaired.stdout + repaired.stderr)
   assert.deepEqual(snapshot(root), expected)
@@ -287,7 +318,7 @@ void test("unsupported mutable dependencies are rejected instead of guessing dec
   const report = await inspectGame(root, { decode: decodeTrustedGame })
   assert.equal(isBlocked(report), true)
   assert.equal(report.decoded, 0)
-  assert.throws(() => applyChanges(report), /blocked/)
+  assert.equal(applyChanges(report), 0)
   assert.deepEqual(snapshot(root), before)
 })
 
@@ -407,3 +438,27 @@ void test(
     assert.deepEqual(snapshot(root), before)
   }
 )
+
+void test("CLI honors the specified database timeout while repairing independent names", (t) => {
+  const root = fixture(t, `DataManager.loadDataFile = function() { while (true) {} };`, "encoded")
+  fs.renameSync(path.join(root, "data/Classes.json"), path.join(root, "data/classes.json"))
+  const base = ["--import", "tsx", "src/cli.ts", root]
+  for (const args of [
+    ["--timeout", "1"],
+    ["--trust", "--timeout", "0"],
+    ["--trust", "--timeout", "1.5"],
+    ["--trust", "--timeout", "3601"],
+    ["--trust", "--timeout", "bad"]
+  ]) {
+    const rejected = spawnSync(process.execPath, [...base, ...args], { encoding: "utf8" })
+    assert.equal(rejected.status, 2)
+    assert.match(rejected.stderr, /--timeout/)
+  }
+  const result = spawnSync(process.execPath, [...base, "--trust", "--timeout", "1"], {
+    encoding: "utf8"
+  })
+  assert.equal(result.status, 1)
+  assert.match(result.stdout, /1000ms/)
+  assert.match(result.stdout, /Repaired 1 names/)
+  assert.ok(Object.hasOwn(snapshot(root), "data/Classes.json"))
+})

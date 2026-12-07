@@ -71,7 +71,7 @@ for (const [engine, imageExtension, audioExtension] of [
   })
 }
 
-void test("conflicting consumers abort every repair", async (context) => {
+void test("conflicting consumers leave that resource alone and repair independent names", async (context) => {
   const root = game(context)
   database(root, "Actors", [null, { characterName: "Hero" }, { characterName: "hero" }])
   database(root, "CommonEvents", [null, { list: [{ code: 101, parameters: ["Face"] }] }])
@@ -83,25 +83,43 @@ void test("conflicting consumers abort every repair", async (context) => {
     report.issues.some((issue) => issue.kind === "conflict" && issue.path.endsWith("HERO.png"))
   )
   assert.ok(report.changes.some((change) => change.new.endsWith("Face.png")))
-  assert.throws(() => applyChanges(report), /blocked/)
+  assert.equal(applyChanges(report), 1)
+  before["img/faces/Face.png"] = before["img/faces/face.png"]
+  delete before["img/faces/face.png"]
   assert.deepEqual(snapshot(root), before)
 })
 
-void test("directory component spelling conflicts abort unrelated repairs", async (context) => {
+void test("directory component conflicts protect their subtree but not unrelated directories", async (context) => {
   const root = game(context)
   put(
     root,
     "index.html",
-    '<script src="js/rpg_core.js"></script><img src="IMG/characters/Hero.png">'
+    '<script src="js/rpg_core.js"></script><img src="IMG/characters/Hero.png"><link rel="icon" href="icon/icon.png">'
   )
   database(root, "Actors", [null, { characterName: "Hero", faceName: "Face" }])
   put(root, "img/characters/Hero.png")
   put(root, "img/faces/face.png")
+  fs.renameSync(path.join(root, "icon/icon.png"), path.join(root, "icon/ICON.PNG"))
   const report = await inspectGame(root)
   assert.ok(report.issues.some((issue) => issue.kind === "conflict" && issue.path === "img"))
   const before = snapshot(root)
-  assert.throws(() => applyChanges(report), /blocked/)
+  assert.equal(applyChanges(report), 1)
+  before["icon/icon.png"] = before["icon/ICON.PNG"]
+  delete before["icon/ICON.PNG"]
   assert.deepEqual(snapshot(root), before)
+})
+
+void test("unreadable files keep their own and ancestor names while a sibling can change", async (context) => {
+  const root = game(context)
+  fs.renameSync(path.join(root, "data"), path.join(root, "DATA"))
+  fs.renameSync(path.join(root, "DATA/Actors.json"), path.join(root, "DATA/actors.json"))
+  put(root, "DATA/actors.json", "unreadable")
+  fs.renameSync(path.join(root, "DATA/Classes.json"), path.join(root, "DATA/classes.json"))
+  const report = await inspectGame(root)
+  assert.equal(applyChanges(report), 1)
+  const files = snapshot(root)
+  assert.equal(files["DATA/actors.json"], Buffer.from("unreadable").toString("base64"))
+  assert.ok(files["DATA/Classes.json"])
 })
 
 void test("missing resources do not hide safe repairs", async (context) => {
@@ -191,7 +209,7 @@ void test("browser images and MV ignored images bypass encryption", async (conte
   assert.ok(Object.hasOwn(snapshot(root), "img/system/Window.png"))
 })
 
-void test("symlink resources and invalid JSON prevent writes", async (context) => {
+void test("symlink resources and invalid JSON stay untouched", async (context) => {
   const root = game(context)
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), "rmgaf-outside-"))
   context.after(() => fs.rmSync(outside, { recursive: true, force: true }))
@@ -202,7 +220,7 @@ void test("symlink resources and invalid JSON prevent writes", async (context) =
   put(root, "data/Map001.json", "not JSON")
   const report = await inspectGame(root)
   assert.deepEqual(new Set(report.issues.map((issue) => issue.kind)), new Set(["unsafe", "error"]))
-  assert.throws(() => applyChanges(report), /blocked/)
+  assert.equal(applyChanges(report), 0)
   assert.equal(fs.readFileSync(path.join(outside, "hero.png"), "utf8"), "untouched")
 })
 
@@ -254,7 +272,7 @@ void test("case-colliding files never overwrite either entry on sensitive hosts"
   const before = snapshot(root)
   const report = await inspectGame(root)
   assert.ok(isBlocked(report))
-  assert.throws(() => applyChanges(report), /blocked/)
+  assert.equal(applyChanges(report), 0)
   assert.deepEqual(snapshot(root), before)
 })
 
@@ -303,7 +321,7 @@ void test("decoder recovers unknown objects before System-dependent discovery in
   )
 })
 
-void test("partial decoder errors are preserved and prevent repair", async (context) => {
+void test("failed System decoding leaves encryption-dependent resources alone", async (context) => {
   const root = game(context)
   put(root, "data/Actors.json", "packed actors")
   put(root, "data/System.json", "packed system")
@@ -322,8 +340,8 @@ void test("partial decoder errors are preserved and prevent repair", async (cont
       (issue) => issue.path === "data/System.json" && issue.detail === "loader rejected System"
     )
   )
-  assert.ok(report.changes.some((change) => change.new.endsWith("Hero.png")))
-  assert.throws(() => applyChanges(report), /blocked/)
+  assert.equal(applyChanges(report), 0)
+  assert.ok(Object.hasOwn(snapshot(root), "img/characters/hero.png"))
 })
 
 void test("decoder throw leaves unreadable inputs as errors rather than success", async (context) => {
@@ -343,7 +361,7 @@ void test("decoder throw leaves unreadable inputs as errors rather than success"
         issue.detail.includes("decoder exploded")
     )
   )
-  assert.throws(() => applyChanges(report), /blocked/)
+  assert.equal(applyChanges(report), 0)
 })
 
 void test("plaintext-only games do not invoke decoder and bootstrap libraries are not parsed", async (context) => {
@@ -418,7 +436,7 @@ void test("known databases and nonidentical backups retain decoder failures", as
       (issue) => issue.path === "data/Actors..json" && issue.detail === "different bytes"
     )
   )
-  assert.throws(() => applyChanges(report), /blocked/)
+  assert.equal(applyChanges(report), 0)
 })
 
 void test("preflight refuses a source directory replaced by an external symlink", async (context) => {
@@ -450,7 +468,7 @@ void test("invalid UTF-8 remains unreadable instead of silently replacing asset 
   assert.ok(
     report.issues.some((issue) => issue.kind === "error" && issue.path === "data/Actors.json")
   )
-  assert.throws(() => applyChanges(report), /blocked/)
+  assert.equal(applyChanges(report), 0)
 })
 
 void test("decoded System still must be a JSON object", async (context) => {
@@ -470,7 +488,7 @@ void test("decoded System still must be a JSON object", async (context) => {
       (issue) => issue.path === "data/System.json" && issue.detail === "Expected a JSON object"
     )
   )
-  assert.throws(() => applyChanges(report), /blocked/)
+  assert.equal(applyChanges(report), 0)
 })
 
 void test("legacy JS comments do not hide resources or change source bytes", async (context) => {
@@ -510,7 +528,7 @@ void test("invalid UTF-8 in JS resource names or plugin metadata still blocks re
     assert.ok(
       report.issues.some((issue) => issue.kind === "error" && issue.path === "js/rpg_core.js")
     )
-    assert.throws(() => applyChanges(report), /blocked/)
+    assert.equal(applyChanges(report), 0)
     assert.deepEqual(snapshot(root), before)
   }
 })

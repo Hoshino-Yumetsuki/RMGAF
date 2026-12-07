@@ -293,18 +293,20 @@ function css(text: string, source: string): Reference[] {
 
 export function discoverText(
   text: string,
-  kind: "html" | "css" | "js",
+  kind: "html" | "html-scripts" | "css" | "js",
   source: string
 ): Reference[] {
   if (kind === "js") return javascript(text, source)
   if (kind === "css") return css(text, source)
-  if (kind !== "html") throw new Error(`Unsupported text kind: ${String(kind)}`)
+  if (kind !== "html" && kind !== "html-scripts")
+    throw new Error(`Unsupported text kind: ${String(kind)}`)
   const references: Reference[] = []
   let embedded: "script" | "style" | undefined
   let contents = ""
   const parser = new Parser(
     {
       onopentag(tag, attrs) {
+        if (kind === "html-scripts" && tag !== "script" && tag !== "link") return
         const line = (text.slice(0, parser.startIndex).match(/\n/g)?.length ?? 0) + 1
         const label = `${source}:${line}`
         if (attrs.src) references.push(...url(attrs.src, source, true, true, label))
@@ -319,9 +321,9 @@ export function discoverText(
             )
         )
           references.push(...url(attrs.href, source, true, true, label))
-        if (attrs.style) references.push(...css(attrs.style, source))
+        if (kind === "html" && attrs.style) references.push(...css(attrs.style, source))
         if (
-          tag === "style" ||
+          (kind === "html" && tag === "style") ||
           (tag === "script" &&
             ["", "module", "text/javascript", "application/javascript"].includes(
               (attrs.type ?? "").toLowerCase()

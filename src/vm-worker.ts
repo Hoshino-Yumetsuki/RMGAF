@@ -1,4 +1,4 @@
-import { createMoeJS, type Engine } from "moejs-wasm"
+import { createMoeJS, MoeJSError, type Engine } from "moejs-wasm"
 import { VmInput, VmOutput, maxVmBytes } from "./vm-protocol.js"
 import { extractLibrary, extractLoaders, normalizeLoader } from "./loader.js"
 import { createRuntime, runScript } from "./vm.js"
@@ -30,6 +30,13 @@ async function decode(input: VmInput, engine: Engine): Promise<VmOutput> {
   const runtime = await createRuntime(engine)
   const run = (source: string, filename: string, timeoutMs: number) =>
     runScript(engine, runtime, filename, source, timeoutMs)
+  const largeFileTimeouts = new Map<string, number>()
+  if (input.timeoutSeconds === undefined)
+    for (const [path, text] of input.files) {
+      const mib = Math.ceil(Buffer.byteLength(text) / (1024 * 1024))
+      if (mib > 1)
+        largeFileTimeouts.set(path.normalize("NFC").toLowerCase(), Math.min(mib * 5000, 60_000))
+    }
   await runtime.setGlobal("__filesJson", JSON.stringify(input.files))
   await runtime.setGlobal(
     "__pluginsJson",
@@ -180,14 +187,34 @@ async function decode(input: VmInput, engine: Engine): Promise<VmOutput> {
     output.loaders.push(loader.name)
   }
   output.loaders = [...new Set(output.loaders)]
+  const loadTarget = async (path: string): Promise<unknown> => {
+    const timeoutMs =
+      input.timeoutSeconds !== undefined
+        ? input.timeoutSeconds * 1000
+        : (largeFileTimeouts.get(path.normalize("NFC").toLowerCase()) ?? 5000)
+    const target = JSON.stringify(path)
+    const load = `__decode(${target}); __drain();`
+    const compressed = `__compressed(${target})`
+    try {
+      await run(loaders.length ? load : `if (!${compressed}) { ${load} }`, path, timeoutMs)
+      return await run("__drain(); __result();", path, timeoutMs)
+    } catch (error) {
+      // Only a guest exception can mean a different format; keep VM limits terminal.
+      if (
+        !loaders.length ||
+        !dependencies.has("LZString") ||
+        !(error instanceof MoeJSError) ||
+        error.kind !== "exception"
+      )
+        throw error
+      const result = await run(`${compressed} ? __result() : false`, path, timeoutMs)
+      if (result === false) throw error
+      return result
+    }
+  }
   for (const path of input.targets) {
     try {
-      await run(
-        `if (!__compressed(${JSON.stringify(path)})) { __decode(${JSON.stringify(path)}); __drain(); }`,
-        path,
-        5000
-      )
-      const serialized = await run("__drain(); __result();", path, 5000)
+      const serialized = await loadTarget(path)
       if (typeof serialized !== "string") throw new Error("Loader returned no JSON")
       output.data.push([path, JSON.parse(serialized)])
     } catch (error) {

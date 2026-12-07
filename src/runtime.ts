@@ -4,10 +4,14 @@ import { extname, posix } from "node:path"
 import { DATABASES, FileIndex } from "./core.js"
 import { discoverText, parsePlugins } from "./text.js"
 import { VmInput, VmOutput, maxVmBytes } from "./vm-protocol.js"
-import type { Decoder } from "./references.js"
+import type { DecodeResult } from "./references.js"
 
 /** Only call after the user explicitly trusts the game's executable code. */
-export const decodeTrustedGame: Decoder = async (root, files) => {
+export async function decodeTrustedGame(
+  root: string,
+  files: readonly string[],
+  timeoutSeconds?: number
+): Promise<DecodeResult> {
   const index = new FileIndex(root)
   const registry = index.one("js/plugins.js")
   if (!registry) throw new Error("Trusted decoding needs a unique js/plugins.js registry")
@@ -16,7 +20,7 @@ export const decodeTrustedGame: Decoder = async (root, files) => {
   const names = new Set<string>()
   const entry = index.one("index.html")
   if (entry) {
-    for (const ref of discoverText(index.read(entry), "html", "index.html"))
+    for (const ref of discoverText(index.read(entry), "html-scripts", "index.html"))
       for (const path of ref.paths)
         if (path.startsWith("js/libs/") && path.endsWith(".js")) names.add(path)
   }
@@ -40,6 +44,7 @@ export const decodeTrustedGame: Decoder = async (root, files) => {
     inputs.push([path, text])
   }
   const input: VmInput = {
+    timeoutSeconds,
     files: inputs,
     targets: files.map((path) => {
       const relative = path.split("/").slice(1).join("/")
@@ -80,10 +85,11 @@ export const decodeTrustedGame: Decoder = async (root, files) => {
       child.kill("SIGKILL")
     }
     process.once("SIGINT", abort)
+    const processTimeoutMs = Math.max(90_000, (timeoutSeconds ?? 0) * 1000 + 30_000)
     const timer = setTimeout(() => {
-      failed = new Error("Trusted VM exceeded 30-second process deadline")
+      failed = new Error(`Trusted VM exceeded ${processTimeoutMs / 1000}-second process deadline`)
       child.kill("SIGKILL")
-    }, 30_000)
+    }, processTimeoutMs)
     child.stdout.setEncoding("utf8")
     child.stderr.setEncoding("utf8")
     child.stdout.on("data", (chunk: string) => {

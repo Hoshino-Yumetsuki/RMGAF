@@ -71,6 +71,45 @@ for (const [engine, imageExtension, audioExtension] of [
   })
 }
 
+void test("mixed cores: the MZ startup list determines encrypted resource paths", async (context) => {
+  const root = game(context, "MZ", true)
+  put(root, "js/rpg_core.js", "")
+  put(root, "index.html", '<script src="./JS/main.js?v=1"></script>')
+  put(root, "js/main.js", 'const scriptUrls = ["js/RMMZ_CORE.js", "js/plugins.js"];')
+  database(root, "Actors", [null, { characterName: "Hero" }])
+  put(root, "img/characters/hero.png_")
+  const report = await inspectGame(root)
+  assert.equal(report.engine, "MZ")
+  assert.ok(report.changes.some((change) => change.new === "img/characters/Hero.png_"))
+})
+
+void test("mixed cores: a direct MV script wins over an unused MZ launcher", async (context) => {
+  const root = game(context)
+  put(root, "js/rmmz_core.js", "")
+  put(root, "js/main.js", 'const scriptUrls = ["js/rmmz_core.js"];')
+  put(
+    root,
+    "index.html",
+    '<link rel="preload" href="js/rmmz_core.js"><script src="js/rpg_core.js"></script>'
+  )
+  assert.equal((await inspectGame(root)).engine, "MV")
+})
+
+void test("mixed cores: unrelated strings or conflicting startup scripts cannot select an engine", async (context) => {
+  const root = game(context)
+  put(root, "js/rmmz_core.js", "")
+  put(root, "index.html", '<script src="js/main.js"></script>')
+  put(root, "js/main.js", 'console.log("js/rpg_core.js");')
+  await assert.rejects(inspectGame(root), /Cannot identify a unique MV\/MZ engine/)
+  put(
+    root,
+    "index.html",
+    '<script src="js/rpg_core.js"></script><script src="js/main.js"></script>'
+  )
+  put(root, "js/main.js", 'const scriptUrls = ["js/rmmz_core.js"];')
+  await assert.rejects(inspectGame(root), /Cannot identify a unique MV\/MZ engine/)
+})
+
 void test("conflicting consumers leave that resource alone and repair independent names", async (context) => {
   const root = game(context)
   database(root, "Actors", [null, { characterName: "Hero" }, { characterName: "hero" }])

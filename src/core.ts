@@ -4,7 +4,14 @@ import path from "node:path"
 import { homedir } from "node:os"
 import { parse } from "acorn"
 import { discoverData } from "./data.js"
-import { discoverText, discoverPluginParameters, parsePlugins, parseImageIgnores } from "./text.js"
+import {
+  discoverText,
+  discoverPluginParameters,
+  entryScripts,
+  mainScriptUrls,
+  parsePlugins,
+  parseImageIgnores
+} from "./text.js"
 import { reference, type Decoder, type Engine, type Plugin, type Reference } from "./references.js"
 
 export const DATABASES = [
@@ -151,6 +158,27 @@ export class FileIndex {
   }
 }
 
+function detectEngine(index: FileIndex, entry: string): Engine {
+  const cores = { MV: "js/rpg_core.js", MZ: "js/rmmz_core.js" } as const
+  const installed = (["MV", "MZ"] as const).filter((engine) => index.matches(cores[engine]).length)
+  if (installed.length === 1) return installed[0]!
+  if (!installed.length)
+    throw new Error(
+      "Cannot identify a unique MV/MZ engine: no js/rpg_core.js or js/rmmz_core.js found."
+    )
+
+  const scripts = new Set(entryScripts(index.read(entry)).map(key))
+  if (scripts.has("js/main.js")) {
+    const main = index.one("js/main.js")
+    if (main) for (const url of mainScriptUrls(index.read(main))) scripts.add(key(url))
+  }
+  const active = installed.filter((engine) => scripts.has(cores[engine]))
+  if (active.length === 1) return active[0]!
+  throw new Error(
+    "Cannot identify a unique MV/MZ engine: both cores exist and the startup scripts do not select exactly one."
+  )
+}
+
 export async function inspectGame(
   directory: string,
   options: { progress?: (label: string) => void; decode?: Decoder } = {}
@@ -169,12 +197,7 @@ export async function inspectGame(
   const entry = index.one("index.html")
   if (!entry)
     throw new Error("Expected a unique index.html here. Pass its directory (MV usually: www).")
-  const engines = (["MV", "MZ"] as const).filter(
-    (engine) => index.matches(engine === "MV" ? "js/rpg_core.js" : "js/rmmz_core.js").length > 0
-  )
-  if (engines.length !== 1)
-    throw new Error("Cannot identify a unique MV/MZ engine (js/rpg_core.js or js/rmmz_core.js).")
-  const engine = engines[0]!
+  const engine = detectEngine(index, entry)
   const report: Report = {
     root,
     engine,

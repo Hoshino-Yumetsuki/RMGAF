@@ -291,6 +291,44 @@ function css(text: string, source: string): Reference[] {
   return references
 }
 
+function isScriptType(type: string | undefined): boolean {
+  return ["", "module", "text/javascript", "application/javascript"].includes(
+    (type ?? "").trim().toLowerCase()
+  )
+}
+
+export function entryScripts(html: string): string[] {
+  const scripts: string[] = []
+  new Parser({
+    onopentag(tag, attrs) {
+      if (tag !== "script" || !attrs.src || !isScriptType(attrs.type)) return
+      const path = resourcePath(attrs.src, "index.html", true)
+      if (path) scripts.push(path)
+    }
+  }).end(html)
+  return scripts
+}
+
+// MZ's standard main.js declares its boot scripts in a top-level literal array.
+// Other strings in the launcher (e.g. plugin or diagnostic text) are not boot evidence.
+export function mainScriptUrls(text: string): string[] {
+  for (const node of parse(text, { ecmaVersion: "latest" }).body) {
+    if (node.type !== "VariableDeclaration") continue
+    for (const { id, init } of node.declarations) {
+      if (id.type !== "Identifier" || id.name !== "scriptUrls" || init?.type !== "ArrayExpression")
+        continue
+      const paths: string[] = []
+      for (const element of init.elements) {
+        if (element?.type !== "Literal" || typeof element.value !== "string") return []
+        const path = resourcePath(element.value, "index.html")
+        if (path) paths.push(path)
+      }
+      return paths
+    }
+  }
+  return []
+}
+
 export function discoverText(
   text: string,
   kind: "html" | "html-scripts" | "css" | "js",
@@ -324,10 +362,7 @@ export function discoverText(
         if (kind === "html" && attrs.style) references.push(...css(attrs.style, source))
         if (
           (kind === "html" && tag === "style") ||
-          (tag === "script" &&
-            ["", "module", "text/javascript", "application/javascript"].includes(
-              (attrs.type ?? "").toLowerCase()
-            ))
+          (tag === "script" && isScriptType(attrs.type))
         ) {
           embedded = tag
           contents = ""

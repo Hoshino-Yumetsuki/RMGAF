@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { test, type TestContext } from "node:test"
+import { test, vi, type TestContext } from "vitest"
 import { applyChanges, DATABASES, FileIndex, inspectGame, isBlocked } from "../src/core.js"
 import type { Engine } from "../src/references.js"
 
@@ -17,7 +17,7 @@ function database(root: string, name: string, value: unknown): void {
 }
 function game(context: TestContext, engine: Engine = "MV", encrypted = false): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rmgaf-core-"))
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  context.onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }))
   const core = engine === "MV" ? "rpg_core" : "rmmz_core"
   put(
     root,
@@ -42,7 +42,7 @@ for (const [engine, imageExtension, audioExtension] of [
   ["MV", ".rpgmvp", ".rpgmvo"],
   ["MZ", ".png_", ".ogg_"]
 ] as const) {
-  void test(`${engine} encrypted assets and directory casing preserve bytes`, async (context) => {
+  test(`${engine} encrypted assets and directory casing preserve bytes`, async (context) => {
     const root = game(context, engine, true)
     database(root, "Actors", [null, { characterName: "Hero" }])
     database(root, "System", {
@@ -71,7 +71,7 @@ for (const [engine, imageExtension, audioExtension] of [
   })
 }
 
-void test("mixed cores: the MZ startup list determines encrypted resource paths", async (context) => {
+test("mixed cores: the MZ startup list determines encrypted resource paths", async (context) => {
   const root = game(context, "MZ", true)
   put(root, "js/rpg_core.js", "")
   put(root, "index.html", '<script src="./JS/main.js?v=1"></script>')
@@ -83,7 +83,7 @@ void test("mixed cores: the MZ startup list determines encrypted resource paths"
   assert.ok(report.changes.some((change) => change.new === "img/characters/Hero.png_"))
 })
 
-void test("mixed cores: a direct MV script wins over an unused MZ launcher", async (context) => {
+test("mixed cores: a direct MV script wins over an unused MZ launcher", async (context) => {
   const root = game(context)
   put(root, "js/rmmz_core.js", "")
   put(root, "js/main.js", 'const scriptUrls = ["js/rmmz_core.js"];')
@@ -95,7 +95,7 @@ void test("mixed cores: a direct MV script wins over an unused MZ launcher", asy
   assert.equal((await inspectGame(root)).engine, "MV")
 })
 
-void test("mixed cores: unrelated strings or conflicting startup scripts cannot select an engine", async (context) => {
+test("mixed cores: unrelated strings or conflicting startup scripts cannot select an engine", async (context) => {
   const root = game(context)
   put(root, "js/rmmz_core.js", "")
   put(root, "index.html", '<script src="js/main.js"></script>')
@@ -110,7 +110,7 @@ void test("mixed cores: unrelated strings or conflicting startup scripts cannot 
   await assert.rejects(inspectGame(root), /Cannot identify a unique MV\/MZ engine/)
 })
 
-void test("conflicting consumers leave that resource alone and repair independent names", async (context) => {
+test("conflicting consumers leave that resource alone and repair independent names", async (context) => {
   const root = game(context)
   database(root, "Actors", [null, { characterName: "Hero" }, { characterName: "hero" }])
   database(root, "CommonEvents", [null, { list: [{ code: 101, parameters: ["Face"] }] }])
@@ -128,7 +128,7 @@ void test("conflicting consumers leave that resource alone and repair independen
   assert.deepEqual(snapshot(root), before)
 })
 
-void test("directory component conflicts protect their subtree but not unrelated directories", async (context) => {
+test("directory component conflicts protect their subtree but not unrelated directories", async (context) => {
   const root = game(context)
   put(
     root,
@@ -148,7 +148,7 @@ void test("directory component conflicts protect their subtree but not unrelated
   assert.deepEqual(snapshot(root), before)
 })
 
-void test("unreadable files keep their own and ancestor names while a sibling can change", async (context) => {
+test("unreadable files keep their own and ancestor names while a sibling can change", async (context) => {
   const root = game(context)
   fs.renameSync(path.join(root, "data"), path.join(root, "DATA"))
   fs.renameSync(path.join(root, "DATA/Actors.json"), path.join(root, "DATA/actors.json"))
@@ -161,7 +161,7 @@ void test("unreadable files keep their own and ancestor names while a sibling ca
   assert.ok(files["DATA/Classes.json"])
 })
 
-void test("missing resources do not hide safe repairs", async (context) => {
+test("missing resources do not hide safe repairs", async (context) => {
   const root = game(context)
   database(root, "Actors", [null, { characterName: "Hero", faceName: "Absent" }])
   put(root, "img/characters/hero.png")
@@ -176,7 +176,7 @@ void test("missing resources do not hide safe repairs", async (context) => {
   assert.equal(fs.existsSync(path.join(root, "img/faces/Absent.png")), false)
 })
 
-void test("MZ maps effects fonts and enabled plugin parameters are discovered", async (context) => {
+test("MZ maps effects fonts and enabled plugin parameters are discovered", async (context) => {
   const root = game(context, "MZ")
   database(root, "MapInfos", [null, { id: 2 }])
   database(root, "map002", {
@@ -215,7 +215,7 @@ void test("MZ maps effects fonts and enabled plugin parameters are discovered", 
   assert.deepEqual((await inspectGame(root)).changes, [])
 })
 
-void test("requested CSS directory spelling controls relative URL discovery", async (context) => {
+test("requested CSS directory spelling controls relative URL discovery", async (context) => {
   const root = game(context)
   put(
     root,
@@ -231,7 +231,7 @@ void test("requested CSS directory spelling controls relative URL discovery", as
   assert.ok(fs.readdirSync(path.join(root, "fonts")).includes("Game.css"))
 })
 
-void test("browser images and MV ignored images bypass encryption", async (context) => {
+test("browser images and MV ignored images bypass encryption", async (context) => {
   const root = game(context, "MV", true)
   put(root, "index.html", '<script src="js/rpg_core.js"></script><img src="img/ui/Browser.png">')
   put(root, "img/ui/browser.PNG")
@@ -248,10 +248,10 @@ void test("browser images and MV ignored images bypass encryption", async (conte
   assert.ok(Object.hasOwn(snapshot(root), "img/system/Window.png"))
 })
 
-void test("symlink resources and invalid JSON stay untouched", async (context) => {
+test("symlink resources and invalid JSON stay untouched", async (context) => {
   const root = game(context)
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), "rmgaf-outside-"))
-  context.after(() => fs.rmSync(outside, { recursive: true, force: true }))
+  context.onTestFinished(() => fs.rmSync(outside, { recursive: true, force: true }))
   put(outside, "hero.png", "untouched")
   fs.mkdirSync(path.join(root, "img"))
   fs.symlinkSync(outside, path.join(root, "img/characters"), "dir")
@@ -263,7 +263,7 @@ void test("symlink resources and invalid JSON stay untouched", async (context) =
   assert.equal(fs.readFileSync(path.join(outside, "hero.png"), "utf8"), "untouched")
 })
 
-void test("failure on destination hop rolls back completed operations and temporary files", async (context) => {
+test("failure on destination hop rolls back completed operations and temporary files", async (context) => {
   const root = game(context)
   database(root, "Actors", [null, { characterName: "Hero", faceName: "Face" }])
   put(root, "img/characters/hero.png", "hero")
@@ -272,22 +272,18 @@ void test("failure on destination hop rolls back completed operations and tempor
   const before = snapshot(root)
   const rename = fs.renameSync
   let calls = 0
-  const mock = context.mock.method(
-    fs,
-    "renameSync",
-    (source: fs.PathLike, destination: fs.PathLike) => {
-      calls++
-      if (calls === 4) throw new Error("filesystem refused rename")
-      rename(source, destination)
-    }
-  )
+  const mock = vi.spyOn(fs, "renameSync").mockImplementation((source, destination) => {
+    calls++
+    if (calls === 4) throw new Error("filesystem refused rename")
+    rename(source, destination)
+  })
+  context.onTestFinished(() => mock.mockRestore())
   assert.throws(() => applyChanges(report), /filesystem refused rename/)
-  mock.mock.restore()
   assert.deepEqual(snapshot(root), before)
   assert.ok(![...new FileIndex(root).entries.keys()].some((name) => name.includes(".rmgaf-")))
 })
 
-void test("preflight rejects changed sources and destination collisions before writes", async (context) => {
+test("preflight rejects changed sources and destination collisions before writes", async (context) => {
   const root = game(context)
   database(root, "Actors", [null, { characterName: "Hero", faceName: "Face" }])
   put(root, "img/characters/hero.png")
@@ -299,14 +295,14 @@ void test("preflight rejects changed sources and destination collisions before w
   assert.deepEqual(snapshot(root), before)
 })
 
-void test("case-colliding files never overwrite either entry on sensitive hosts", async (context) => {
+test("case-colliding files never overwrite either entry on sensitive hosts", async (context) => {
   const root = game(context)
   database(root, "Actors", [null, { characterName: "Hero" }])
   put(root, "img/characters/Hero.png", "one")
-  if (fs.existsSync(path.join(root, "img/characters/hero.png"))) {
-    context.skip("requires case-sensitive filesystem")
-    return
-  }
+  context.skip(
+    fs.existsSync(path.join(root, "img/characters/hero.png")),
+    "requires case-sensitive filesystem"
+  )
   put(root, "img/characters/hero.png", "two")
   const before = snapshot(root)
   const report = await inspectGame(root)
@@ -315,7 +311,7 @@ void test("case-colliding files never overwrite either entry on sensitive hosts"
   assert.deepEqual(snapshot(root), before)
 })
 
-void test("decoder recovers unknown objects before System-dependent discovery in one call", async (context) => {
+test("decoder recovers unknown objects before System-dependent discovery in one call", async (context) => {
   const root = game(context, "MZ")
   for (const name of ["System", "Actors", "CommonEvents"])
     put(root, `data/${name}.json`, `compressed-${name}`)
@@ -360,7 +356,7 @@ void test("decoder recovers unknown objects before System-dependent discovery in
   )
 })
 
-void test("failed System decoding leaves encryption-dependent resources alone", async (context) => {
+test("failed System decoding leaves encryption-dependent resources alone", async (context) => {
   const root = game(context)
   put(root, "data/Actors.json", "packed actors")
   put(root, "data/System.json", "packed system")
@@ -383,7 +379,7 @@ void test("failed System decoding leaves encryption-dependent resources alone", 
   assert.ok(Object.hasOwn(snapshot(root), "img/characters/hero.png"))
 })
 
-void test("decoder throw leaves unreadable inputs as errors rather than success", async (context) => {
+test("decoder throw leaves unreadable inputs as errors rather than success", async (context) => {
   const root = game(context)
   put(root, "data/Actors.json", "packed actors")
   const report = await inspectGame(root, {
@@ -403,7 +399,7 @@ void test("decoder throw leaves unreadable inputs as errors rather than success"
   assert.equal(applyChanges(report), 0)
 })
 
-void test("plaintext-only games do not invoke decoder and bootstrap libraries are not parsed", async (context) => {
+test("plaintext-only games do not invoke decoder and bootstrap libraries are not parsed", async (context) => {
   const root = game(context)
   put(
     root,
@@ -423,7 +419,7 @@ void test("plaintext-only games do not invoke decoder and bootstrap libraries ar
   assert.ok(report.changes.some((change) => change.new === "js/libs/Library.js"))
 })
 
-void test("byte-identical unknown backup warns without claiming a recovered file", async (context) => {
+test("byte-identical unknown backup warns without claiming a recovered file", async (context) => {
   const root = game(context)
   put(root, "data/Actors.json", "packed actors")
   put(root, "data/Actors..json", "packed actors")
@@ -447,7 +443,7 @@ void test("byte-identical unknown backup warns without claiming a recovered file
   assert.equal(fs.readFileSync(path.join(root, "data/Actors..json"), "utf8"), "packed actors")
 })
 
-void test("known databases and nonidentical backups retain decoder failures", async (context) => {
+test("known databases and nonidentical backups retain decoder failures", async (context) => {
   const root = game(context)
   put(root, "data/Actors.json", "packed actors")
   put(root, "data/Classes.json", "packed actors")
@@ -478,13 +474,13 @@ void test("known databases and nonidentical backups retain decoder failures", as
   assert.equal(applyChanges(report), 0)
 })
 
-void test("preflight refuses a source directory replaced by an external symlink", async (context) => {
+test("preflight refuses a source directory replaced by an external symlink", async (context) => {
   const root = game(context)
   database(root, "Actors", [null, { characterName: "Hero" }])
   put(root, "img/characters/hero.png", "original")
   const report = await inspectGame(root)
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), "rmgaf-preflight-"))
-  context.after(() => fs.rmSync(outside, { recursive: true, force: true }))
+  context.onTestFinished(() => fs.rmSync(outside, { recursive: true, force: true }))
   put(outside, "hero.png", "external")
   fs.rmSync(path.join(root, "img/characters"), { recursive: true })
   fs.symlinkSync(outside, path.join(root, "img/characters"), "dir")
@@ -492,7 +488,7 @@ void test("preflight refuses a source directory replaced by an external symlink"
   assert.equal(fs.readFileSync(path.join(outside, "hero.png"), "utf8"), "external")
 })
 
-void test("invalid UTF-8 remains unreadable instead of silently replacing asset names", async (context) => {
+test("invalid UTF-8 remains unreadable instead of silently replacing asset names", async (context) => {
   const root = game(context)
   put(
     root,
@@ -510,7 +506,7 @@ void test("invalid UTF-8 remains unreadable instead of silently replacing asset 
   assert.equal(applyChanges(report), 0)
 })
 
-void test("decoded System still must be a JSON object", async (context) => {
+test("decoded System still must be a JSON object", async (context) => {
   const root = game(context)
   put(root, "data/System.json", "packed system")
   const report = await inspectGame(root, {
@@ -530,7 +526,7 @@ void test("decoded System still must be a JSON object", async (context) => {
   assert.equal(applyChanges(report), 0)
 })
 
-void test("legacy JS comments do not hide resources or change source bytes", async (context) => {
+test("legacy JS comments do not hide resources or change source bytes", async (context) => {
   const root = game(context)
   const source = Buffer.concat([
     Buffer.from("// "),
@@ -550,7 +546,7 @@ void test("legacy JS comments do not hide resources or change source bytes", asy
   assert.deepEqual(fs.readFileSync(filename), source)
 })
 
-void test("invalid UTF-8 in JS resource names or plugin metadata still blocks repairs", async (context) => {
+test("invalid UTF-8 in JS resource names or plugin metadata still blocks repairs", async (context) => {
   for (const [prefix, suffix] of [
     ['ImageManager.loadCharacter("', '");'],
     ["/*:\n * @param ", "\n * @type file\n */"],

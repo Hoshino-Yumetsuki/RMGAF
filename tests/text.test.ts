@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import test from "node:test"
+import { test } from "vitest"
 import {
   discoverText,
   discoverPluginParameters,
@@ -13,7 +13,7 @@ function paths(references: readonly Reference[]): string[] {
   return [...new Set(references.flatMap((item) => item.paths))].sort()
 }
 
-void test("JavaScript strings, static concatenation, templates and Unicode loads", () => {
+test("JavaScript strings, static concatenation, templates and Unicode loads", () => {
   const references = discoverText(
     String.raw`
     ImageManager.loadPicture("魔法\u5c11\u5973");
@@ -45,7 +45,7 @@ void test("JavaScript strings, static concatenation, templates and Unicode loads
   )
 })
 
-void test("comments, regexes and dynamic expressions do not create references", () => {
+test("comments, regexes and dynamic expressions do not create references", () => {
   assert.deepEqual(
     discoverText(
       String.raw`
@@ -67,7 +67,7 @@ void test("comments, regexes and dynamic expressions do not create references", 
   )
 })
 
-void test("audio objects, video and font APIs", () => {
+test("audio objects, video and font APIs", () => {
   const references = discoverText(
     `
     AudioManager.createBuffer("bgm", "Theme");
@@ -114,7 +114,7 @@ void test("audio objects, video and font APIs", () => {
   )
 })
 
-void test("HTML relative resources, entities, embedded code and nonresource links", () => {
+test("HTML relative resources, entities, embedded code and nonresource links", () => {
   const references = discoverText(
     `
     <!-- <script src="Wrong.js"></script> -->
@@ -151,7 +151,7 @@ void test("HTML relative resources, entities, embedded code and nonresource link
   )
 })
 
-void test("CSS imports, URLs and escapes ignore strings, comments and dynamic values", () => {
+test("CSS imports, URLs and escapes ignore strings, comments and dynamic values", () => {
   const references = discoverText(
     String.raw`
     /* url("Missing.png") */
@@ -173,7 +173,7 @@ void test("CSS imports, URLs and escapes ignore strings, comments and dynamic va
   assert.ok(references.every((item) => item.required))
 })
 
-void test("paths preserve case, decode once and stay within game origin", () => {
+test("paths preserve case, decode once and stay within game origin", () => {
   const references = discoverText(
     `
     <img src="../img/Case%2520Name.png?cache=1#fragment">
@@ -201,7 +201,7 @@ void test("paths preserve case, decode once and stay within game origin", () => 
   )
 })
 
-void test("plugin JSON preserves disabled entries and validates the named boundary", () => {
+test("plugin JSON preserves disabled entries and validates the named boundary", () => {
   const plugins = [
     { name: "Active", status: true, parameters: {} },
     { name: "Disabled", status: false }
@@ -229,7 +229,7 @@ void test("plugin JSON preserves disabled entries and validates the named bounda
     assert.throws(() => parsePlugins(source), source)
 })
 
-void test("file metadata, arrays and nested serialized structs", () => {
+test("file metadata, arrays and nested serialized structs", () => {
   const metadata = `/*:
    * @param Portrait
    * @type file
@@ -305,7 +305,7 @@ void test("file metadata, arrays and nested serialized structs", () => {
   )
 })
 
-void test("literal image encryption ignore lists never execute expressions", () => {
+test("literal image encryption ignore lists never execute expressions", () => {
   assert.deepEqual(
     parseImageIgnores('Decrypter._ignoreList = ["img/system/Window.png", "img/Foo.png"];'),
     ["img/system/Window.png", "img/Foo.png"]

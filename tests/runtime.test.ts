@@ -4,14 +4,17 @@ import os from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { test, type TestContext } from "node:test"
+import { test, vi, type TestContext } from "vitest"
 import { DATABASES, FileIndex, inspectGame, applyChanges, isBlocked } from "../src/core.js"
 import { decodeTrustedGame } from "../src/runtime.js"
 import { extractLoaders } from "../src/loader.js"
 
+// These integration tests start real CLI and VM processes, sometimes repeatedly.
+vi.setConfig({ testTimeout: 30_000 })
+
 function fixture(t: TestContext, code: string, encoded: string): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rmgaf-vm-"))
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  t.onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }))
   for (const folder of ["data", "js/plugins", "img/characters"])
     fs.mkdirSync(path.join(root, folder), { recursive: true })
   fs.writeFileSync(
@@ -70,7 +73,7 @@ function encryptedLoader(): { code: string; encoded: string } {
   return { code, encoded }
 }
 
-void test("trusted VM runs real closure and helper with a per-fixture key, preserving encrypted files", async (t) => {
+test("trusted VM runs real closure and helper with a per-fixture key, preserving encrypted files", async (t) => {
   const { code, encoded } = encryptedLoader()
   const root = fixture(t, code, encoded)
   const before = snapshot(root)
@@ -91,7 +94,7 @@ void test("trusted VM runs real closure and helper with a per-fixture key, prese
   assert.deepEqual((await inspectGame(root, { decode: decodeTrustedGame })).changes, [])
 })
 
-void test("game loader takes precedence over auxiliary compression and falls back per file", async (t) => {
+test("game loader takes precedence over auxiliary compression and falls back per file", async (t) => {
   const encoded = Buffer.from('[{"characterName":"Auxiliary"}]').toString("base64")
   const library = `(function(root) {
     root.LZString = { compressToBase64: btoa };
@@ -120,7 +123,7 @@ void test("game loader takes precedence over auxiliary compression and falls bac
   assert.deepEqual(withoutLoader.data.get("data/Actors.json"), [{ characterName: "Auxiliary" }])
 })
 
-void test("trusted decoding uses engine-requested database spelling before repairing disk casing", async (t) => {
+test("trusted decoding uses engine-requested database spelling before repairing disk casing", async (t) => {
   const { code, encoded } = encryptedLoader()
   const root = fixture(t, code, encoded)
   fs.renameSync(path.join(root, "data/Actors.json"), path.join(root, "data/aCTORS.JSON"))
@@ -141,7 +144,7 @@ void test("trusted decoding uses engine-requested database spelling before repai
   assert.deepEqual(clean.changes, [])
 })
 
-void test("implicit arguments remain local through helpers and nested arrows", async (t) => {
+test("implicit arguments remain local through helpers and nested arrows", async (t) => {
   const code = `
     function restore() { return (() => JSON.parse(atob(arguments[0])))(); }
     DataManager.loadDataFile = function(name, src) {
@@ -163,7 +166,7 @@ void test("implicit arguments remain local through helpers and nested arrows", a
   assert.equal(fs.readFileSync(path.join(root, "data/Actors.json"), "utf8"), encoded)
 })
 
-void test("static filename initialization survives extraction without unrelated plugin setup", async (t) => {
+test("static filename initialization survives extraction without unrelated plugin setup", async (t) => {
   const code = `
     function Resources() { this.initialize.apply(this, arguments); }
     Resources.prototype.initialize = function() { throw new Error('gameplay constructor'); };
@@ -196,7 +199,7 @@ void test("static filename initialization survives extraction without unrelated 
   assert.equal(fs.readFileSync(path.join(root, "data/Actors.json"), "utf8"), "redirected database")
 })
 
-void test("ambiguous static state and outer arguments cannot silently change decoded resources", async (t) => {
+test("ambiguous static state and outer arguments cannot silently change decoded resources", async (t) => {
   const loader = `DataManager.loadDataFile = function() { DataManager.onLoad([{characterName: Resources.PATH}]); };`
   for (const setup of [
     `Resources.PATH = 'Hero'; Resources.PATH = 'Wrong';`,
@@ -229,7 +232,7 @@ void test("ambiguous static state and outer arguments cannot silently change dec
   }
 })
 
-void test("CLI does not execute loaders without explicit trusted-code authorization", (t) => {
+test("CLI does not execute loaders without explicit trusted-code authorization", (t) => {
   const { code, encoded } = encryptedLoader()
   const root = fixture(t, code, encoded)
   const command = ["--import", "tsx", "src/cli.ts", root, "--check", "--no-color"]
@@ -256,7 +259,7 @@ void test("CLI does not execute loaders without explicit trusted-code authorizat
   assert.equal(clean.status, 0, clean.stdout + clean.stderr)
 })
 
-void test("missing resources do not make the CLI fail", (t) => {
+test("missing resources do not make the CLI fail", (t) => {
   const root = fixture(t, "", JSON.stringify([null, { characterName: "Hero", faceName: "Absent" }]))
   const command = ["--import", "tsx", "src/cli.ts", root, "--check", "--no-color"]
   const checked = spawnSync(process.execPath, command, { encoding: "utf8" })
@@ -278,7 +281,7 @@ void test("missing resources do not make the CLI fail", (t) => {
   assert.equal(fs.existsSync(path.join(root, "img/faces/Absent.png")), false)
 })
 
-void test("CLI repairs independent resources even when HTML cannot be read completely", (t) => {
+test("CLI repairs independent resources even when HTML cannot be read completely", (t) => {
   const { code, encoded } = encryptedLoader()
   const root = fixture(t, code, encoded)
   const entry = path.join(root, "index.html")
@@ -311,7 +314,7 @@ void test("CLI repairs independent resources even when HTML cannot be read compl
   assert.deepEqual(snapshot(root), expected)
 })
 
-void test("unsupported mutable dependencies are rejected instead of guessing decryption", async (t) => {
+test("unsupported mutable dependencies are rejected instead of guessing decryption", async (t) => {
   const code = `(function(){ let key='a'; key='b'; DataManager.loadDataFile=function(name){ DataManager.onLoad(JSON.parse(key)); }; })();`
   const root = fixture(t, code, "encrypted")
   const before = snapshot(root)
@@ -322,7 +325,7 @@ void test("unsupported mutable dependencies are rejected instead of guessing dec
   assert.deepEqual(snapshot(root), before)
 })
 
-void test("VM data reads reject traversal instead of exposing files outside game input", async (t) => {
+test("VM data reads reject traversal instead of exposing files outside game input", async (t) => {
   const code = `DataManager.loadDataFile=function(name){ const xhr=new XMLHttpRequest(); xhr.open('GET','../outside.json'); xhr.onload=()=>DataManager.onLoad(JSON.parse(xhr.responseText)); xhr.send(); };`
   const root = fixture(t, code, "encrypted")
   const report = await inspectGame(root, { decode: decodeTrustedGame })
@@ -330,7 +333,7 @@ void test("VM data reads reject traversal instead of exposing files outside game
   assert.ok(report.issues.some((issue) => /Unsafe local URL/.test(issue.detail)))
 })
 
-void test(
+test(
   "VM initialization timeout becomes a blocking diagnostic and leaves bytes unchanged",
   { timeout: 15_000 },
   async (t) => {
@@ -344,7 +347,7 @@ void test(
   }
 )
 
-void test("conditional and parameter-dependent loader registration is not silently flattened", () => {
+test("conditional and parameter-dependent loader registration is not silently flattened", () => {
   for (const code of [
     `if (enabled) DataManager.loadDataFile=function(){};`,
     `(function(key){DataManager.loadDataFile=function(){return key};})('a');`
@@ -355,7 +358,7 @@ void test("conditional and parameter-dependent loader registration is not silent
   }
 })
 
-void test("computed loader names retain global libraries without running plugin startup", async (t) => {
+test("computed loader names retain global libraries without running plugin startup", async (t) => {
   const { code, encoded } = encryptedLoader()
   const source = `
     const properties = ['unused', 'loadDataFile'];
@@ -393,7 +396,7 @@ void test("computed loader names retain global libraries without running plugin 
   assert.equal(fs.readFileSync(path.join(root, "data/Actors.json"), "utf8"), encoded)
 })
 
-void test("typed-array loaders decode UTF-8 through Promise callbacks", async (t) => {
+test("typed-array loaders decode UTF-8 through Promise callbacks", async (t) => {
   const expected = [null, { characterName: "Hero", name: "勇者🌟" }]
   const encoded = Buffer.from(JSON.stringify(expected)).toString("base64")
   const root = fixture(
@@ -418,7 +421,7 @@ void test("typed-array loaders decode UTF-8 through Promise callbacks", async (t
   assert.equal(fs.readFileSync(path.join(root, "data/Actors.json"), "utf8"), encoded)
 })
 
-void test(
+test(
   "a timed-out database does not prevent decoding later databases",
   { timeout: 15_000 },
   async (t) => {
@@ -439,7 +442,7 @@ void test(
   }
 )
 
-void test("CLI honors the specified database timeout while repairing independent names", (t) => {
+test("CLI honors the specified database timeout while repairing independent names", (t) => {
   const root = fixture(t, `DataManager.loadDataFile = function() { while (true) {} };`, "encoded")
   fs.renameSync(path.join(root, "data/Classes.json"), path.join(root, "data/classes.json"))
   const base = ["--import", "tsx", "src/cli.ts", root]

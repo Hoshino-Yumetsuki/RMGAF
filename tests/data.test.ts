@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import test from "node:test"
+import { test } from "vitest"
 import { discoverData } from "../src/data.js"
 import type { Engine } from "../src/references.js"
 
@@ -20,7 +20,7 @@ function audioPaths(folder: string, ...names: string[]): string[] {
   return names.flatMap((name) => [`audio/${folder}/${name}.ogg`, `audio/${folder}/${name}.m4a`])
 }
 
-void test("actors and enemies use their stock image folders, independent of filename case", () => {
+test("actors and enemies use their stock image folders, independent of filename case", () => {
   assert.deepEqual(
     paths(
       [null, { characterName: "Hero", faceName: "Portrait", battlerName: "Fighter" }],
@@ -36,7 +36,7 @@ void test("actors and enemies use their stock image folders, independent of file
   )
 })
 
-void test("system resources include alternative audio formats and only MZ fonts", () => {
+test("system resources include alternative audio formats and only MZ fonts", () => {
   const system = {
     title1Name: "Sky",
     title2Name: "Logo",
@@ -81,7 +81,7 @@ void test("system resources include alternative audio formats and only MZ fonts"
   assert.equal(paths(system, "data/System.json").has("fonts/Main.ttf"), false)
 })
 
-void test("tilesets and both animation formats retain MV fallback resources in MZ", () => {
+test("tilesets and both animation formats retain MV fallback resources in MZ", () => {
   assert.deepEqual(
     paths([null, { tilesetNames: ["", "Outdoor", null] }], "data/Tilesets.json"),
     new Set(["img/tilesets/Outdoor.png"])
@@ -104,7 +104,7 @@ void test("tilesets and both animation formats retain MV fallback resources in M
   )
 })
 
-void test("nested map pages and routes use exact event parameter indexes", () => {
+test("nested map pages and routes use exact event parameter indexes", () => {
   const route = {
     list: [
       null,
@@ -185,7 +185,7 @@ void test("nested map pages and routes use exact event parameter indexes", () =>
   assert.equal(filtered.has("img/battlebacks1/Floor.png"), true)
 })
 
-void test("common events and troop pages share the full event audio opcode table", () => {
+test("common events and troop pages share the full event audio opcode table", () => {
   const opcodes: readonly (readonly [number, string])[] = [
     [132, "bgm"],
     [133, "me"],
@@ -205,7 +205,7 @@ void test("common events and troop pages share the full event audio opcode table
   assert.deepEqual(paths([null, { pages: [{ list: events }] }], "data/Troops.json"), expected)
 })
 
-void test("joined 355/655 lines and move-route scripts discover actual resources", () => {
+test("joined 355/655 lines and move-route scripts discover actual resources", () => {
   const events = [
     command(355, "ImageManager.loadPicture("),
     command(655, "'Static');"),
@@ -224,7 +224,7 @@ void test("joined 355/655 lines and move-route scripts discover actual resources
   )
 })
 
-void test("notes and plugin commands accept explicit paths but never infer bare names", () => {
+test("notes and plugin commands accept explicit paths but never infer bare names", () => {
   const common = [
     null,
     {
@@ -252,7 +252,7 @@ void test("notes and plugin commands accept explicit paths but never infer bare 
   )
 })
 
-void test("malformed/null values and unknown schemas are ignored without filename inference", () => {
+test("malformed/null values and unknown schemas are ignored without filename inference", () => {
   for (const value of [
     null,
     "text",

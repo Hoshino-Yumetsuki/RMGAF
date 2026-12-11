@@ -14,7 +14,7 @@
     "lint": "oxlint",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
-    "test": "node --import tsx --test tests/*.test.ts",
+    "test": "vitest run",
     "prepack": "yarn build"
   },
   "dependencies": {
@@ -37,7 +37,9 @@
     "oxlint-tsgolint": "^7.0.2009",
     "tsdown": "^0.23.8",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vite": "^8",
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": ">=22.18.0"
